@@ -109,7 +109,7 @@ function ConfirmationForm({
         document_type: documentType,
         branch_code: item.branch_code,
         terminal_code: item.terminal_code,
-        starting_value: value,
+        starting_value: BigInt(value).toString(),
       });
       if (!alive.current) return;
       setSuccess(true);
@@ -201,6 +201,12 @@ function ConfirmationForm({
                   setSuccess(false);
                 }}
               />
+              <p className="form-hint">
+                Ingresa solo el número final de la serie, de hasta 10 dígitos.
+                La sucursal y la terminal se seleccionan arriba. Si nunca se
+                emitió este tipo de comprobante en este ambiente y sucursal /
+                terminal, escribe 0.
+              </p>
               {value && !valid && (
                 <p role="alert">
                   Ingresa hasta 10 dígitos, sin disminuir el último consecutivo
