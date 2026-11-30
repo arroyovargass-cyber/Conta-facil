@@ -1,5 +1,7 @@
 import { rootCertificates } from "node:tls";
 import { X509Certificate } from "node:crypto";
+import { encryptMailSecret } from "../apps/api/src/security/mail-vault";
+import { GoogleGmailClient } from "../apps/api/src/services/gmail-client";
 import {
   calculateInvoice,
   lineFiscalInput,
@@ -115,6 +117,10 @@ function harness(kind = "transmit", state = "queued") {
       finish: vi.fn().mockResolvedValue(true),
     },
     store: {
+      mailSettings: vi
+        .fn()
+        .mockResolvedValue({ provider: "smtp", revision: 0 }),
+      mailRevoked: vi.fn().mockResolvedValue(true),
       document: vi.fn().mockResolvedValue(doc),
       credentials: vi.fn().mockResolvedValue(credentials),
       update: vi.fn(async (_j, p) => {
@@ -138,6 +144,199 @@ function harness(kind = "transmit", state = "queued") {
     pipeline: new EmissionPipeline({} as any, config, deps),
   };
 }
+function gmailHarness() {
+  const h = harness("email");
+  const tenant = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+    connection = "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb";
+  h.doc.tenant_id = h.job.tenant_id = tenant;
+  h.doc.hacienda_status = "accepted";
+  h.doc.email_status = "queued";
+  h.doc.snapshot.receiver.email = "receiver@example.test";
+  h.doc.snapshot.issuer.legal_name = "Empresa de prueba";
+  const settings = {
+    ...config,
+    APP_ORIGIN: "http://localhost:3000",
+    GOOGLE_GMAIL_CLIENT_ID: "test-client",
+    GOOGLE_GMAIL_CLIENT_SECRET: "test-secret",
+    MAIL_KEYRING: JSON.stringify({ mail: "33".repeat(32) }),
+    MAIL_ACTIVE_KEY_ID: "mail",
+  };
+  const cipher = encryptMailSecret(
+    Buffer.from("synthetic-refresh"),
+    { tenantId: tenant, id: connection, purpose: "gmail_refresh" },
+    parseKeyring(settings.MAIL_KEYRING, "mail", config.SESSION_KEY)!,
+  );
+  const mail = {
+    provider: "gmail",
+    status: "connected",
+    revision: 1,
+    connection_id: connection,
+    email: "sender@example.test",
+    key_id: cipher.keyId,
+    refresh_ciphertext: cipher.blob.toString("base64"),
+  };
+  h.deps.store.mailSettings.mockResolvedValue(mail);
+  const fetcher = vi.fn<typeof fetch>(async (url) =>
+    String(url).endsWith("/token")
+      ? Response.json({
+          access_token: "synthetic-access",
+          token_type: "Bearer",
+          expires_in: 3600,
+        })
+      : Response.json({ id: "synthetic-google-message" }),
+  );
+  h.deps.gmailClient = new GoogleGmailClient(
+    {
+      clientId: "test-client",
+      clientSecret: "test-secret",
+      redirectUri: settings.APP_ORIGIN + "/auth/gmail/callback",
+      environment: "test",
+    },
+    fetcher,
+  );
+  return {
+    ...h,
+    mail,
+    settings,
+    fetcher,
+    pipeline: new EmissionPipeline({} as any, settings, h.deps),
+  };
+}
+describe("Gmail leased delivery", () => {
+  it("sends accepted invoice attachments through Gmail HTTPS without SMTP", async () => {
+    const h = gmailHarness();
+    await h.pipeline.runBatch();
+    expect(h.doc.email_status).toBe("provider_accepted");
+    expect(h.doc.hacienda_status).toBe("accepted");
+    const sent = h.fetcher.mock.calls.find((c) =>
+      String(c[0]).includes("/messages/send"),
+    );
+    expect(sent).toBeDefined();
+    const mime = Buffer.from(
+      JSON.parse(String(sent![1]!.body)).raw,
+      "base64url",
+    ).toString();
+    for (const file of ["factura.xml", "factura.pdf", "respuesta-hacienda.xml"])
+      expect(mime).toContain(file);
+    expect(mime).toContain("sender@example.test");
+    expect(mime).toContain("=5BPRUEBAS=5D");
+    expect(h.deps.jobs.finish).toHaveBeenLastCalledWith(h.job, {
+      status: "completed",
+    });
+  });
+  it("allows an explicit retry after revoked consent is reconnected, without uncertain delivery", async () => {
+    const h = gmailHarness();
+    h.fetcher.mockResolvedValueOnce(
+      Response.json({ error: "invalid_grant" }, { status: 400 }),
+    );
+    await h.pipeline.runBatch();
+    expect(h.fetcher).toHaveBeenCalledTimes(1);
+    expect(h.doc.email_status).toBe("error");
+    expect(h.deps.store.mailRevoked).toHaveBeenCalledWith(
+      h.job,
+      h.mail.connection_id,
+      1,
+    );
+    expect(h.deps.jobs.finish).toHaveBeenLastCalledWith(h.job, {
+      status: "failed",
+      errorCode: "EMAIL_REJECTED",
+    });
+    h.mail.revision = 2;
+    await h.pipeline.runBatch();
+    expect(h.doc.email_status).toBe("provider_accepted");
+    expect(
+      h.fetcher.mock.calls.filter((c) =>
+        String(c[0]).includes("/messages/send"),
+      ),
+    ).toHaveLength(1);
+  });
+  it("blocks a connection change after token renewal, before dispatch", async () => {
+    const h = gmailHarness();
+    h.fetcher.mockImplementation(async () => {
+      h.deps.store.mailSettings.mockResolvedValue({ ...h.mail, revision: 2 });
+      return Response.json({
+        access_token: "synthetic-access",
+        token_type: "Bearer",
+        expires_in: 3600,
+      });
+    });
+    await h.pipeline.runBatch();
+    expect(h.fetcher).toHaveBeenCalledTimes(1);
+    expect(h.doc.email_status).toBe("error");
+    expect(h.deps.jobs.finish).toHaveBeenLastCalledWith(
+      h.job,
+      expect.objectContaining({ status: "failed" }),
+    );
+  });
+  it.each([400, 403, 429])(
+    "keeps a definitive Gmail %s rejection recoverable",
+    async (status) => {
+      const h = gmailHarness();
+      h.fetcher.mockImplementation(async (url) =>
+        String(url).endsWith("/token")
+          ? Response.json({
+              access_token: "synthetic-access",
+              token_type: "Bearer",
+              expires_in: 3600,
+            })
+          : Response.json({ error: "rejected" }, { status }),
+      );
+      await h.pipeline.runBatch();
+      expect(h.doc.email_status).toBe("error");
+      expect(h.deps.jobs.finish).toHaveBeenLastCalledWith(h.job, {
+        status: "failed",
+        errorCode: "EMAIL_REJECTED",
+      });
+    },
+  );
+  it("keeps post-send ambiguity uncertain and never automatically resends", async () => {
+    const h = gmailHarness();
+    h.fetcher.mockImplementation(async (url) => {
+      if (String(url).endsWith("/token"))
+        return Response.json({
+          access_token: "synthetic-access",
+          token_type: "Bearer",
+          expires_in: 3600,
+        });
+      throw new Error("synthetic post-send timeout");
+    });
+    await h.pipeline.runBatch();
+    expect(h.doc.email_status).toBe("uncertain");
+    await h.pipeline.runBatch();
+    expect(
+      h.fetcher.mock.calls.filter((c) =>
+        String(c[0]).includes("/messages/send"),
+      ),
+    ).toHaveLength(1);
+    expect(h.deps.jobs.finish).toHaveBeenLastCalledWith(h.job, {
+      status: "uncertain",
+      errorCode: "EMAIL_UNCERTAIN",
+    });
+  });
+  it("does not fall back to SMTP when selected Gmail is disconnected", async () => {
+    const h = gmailHarness();
+    h.deps.store.mailSettings.mockResolvedValue({
+      ...h.mail,
+      status: "disconnected",
+    });
+    await new EmissionPipeline(
+      {} as any,
+      {
+        ...h.settings,
+        SMTP_HOST: "localhost",
+        SMTP_PORT: 1025,
+        SMTP_FROM: "other@example.test",
+      },
+      h.deps,
+    ).runBatch();
+    expect(h.fetcher).not.toHaveBeenCalled();
+    expect(h.doc.email_status).toBe("error");
+    expect(h.deps.jobs.finish).toHaveBeenLastCalledWith(
+      h.job,
+      expect.objectContaining({ status: "failed" }),
+    );
+  });
+});
 describe("emission pipeline fencing and reconciliation", () => {
   it("rejects production dependency overrides", () => {
     expect(

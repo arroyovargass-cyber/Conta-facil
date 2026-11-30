@@ -49,11 +49,11 @@ Files: migración aditiva creada con CLI, `services/company-mail-store.ts`,
 Interfaces: estado operativo por tenant, estado OAuth de un uso, status/start/
 complete/disconnect/SMTP; funciones de lectura y actualización cercadas por lease.
 
-- [ ] Añadir pruebas integradas con servidor restringido en
+- [x] Añadir pruebas integradas con servidor restringido en
       `tests/integration/company-gmail.test.ts`: MFA/CSRF, cookie puente, replay,
       caducidad, otra sesión/empresa, usuario secundario, almacén cifrado y auditoría.
-- [ ] Crear/aplicar migración exclusivamente local; implementar rutas y almacén.
-- [ ] Verificar RLS y permisos del rol real, sin USAGE en auth ni BYPASSRLS.
+- [x] Crear/aplicar migración exclusivamente local; implementar rutas y almacén.
+- [x] Verificar RLS y permisos del rol real, sin USAGE en auth ni BYPASSRLS.
 
 ## Task 3: Cola y requisitos de emisión
 
@@ -62,11 +62,11 @@ Files: `services/mail-delivery-settings.ts`, `services/emission-control.ts`,
 Interfaces: metadatos de transporte no secretos para readiness y credenciales
 Gmail únicamente para trabajos email autorizados.
 
-- [ ] Añadir pruebas fallidas Gmail sin SMTP, conexión revocada, Gmail por empresa,
+- [x] Añadir pruebas fallidas Gmail sin SMTP, conexión revocada, Gmail por empresa,
       adjuntos, aceptación proveedor y timeout incierto; mantener casos SMTP existentes.
-- [ ] Integrar selección explícita de transporte, renovación OAuth y envío HTTPS;
+- [x] Integrar selección explícita de transporte, renovación OAuth y envío HTTPS;
       no cambiar el control de aceptación Hacienda ni los reintentos inciertos.
-- [ ] Ejecutar regresiones de emisión, almacén, acciones y ambientes.
+- [x] Ejecutar regresiones de emisión, almacén, acciones y ambientes.
 
 ## Task 4: Interfaz y retorno Google
 
@@ -74,15 +74,15 @@ Files: `features/companies/GmailConnection.tsx`, `CompanyWorkspace.tsx`, `app.ts
 Interfaces: componente por tenant; aviso/finalización OAuth tras restaurar sesión
 y CSRF, sin tokens accesibles a JavaScript.
 
-- [ ] Añadir pruebas de interfaz en `tests/browser/company-gmail.spec.ts` para
+- [x] Añadir pruebas de interfaz en `tests/browser/company-gmail.spec.ts` para
       configuración ausente, cuenta conectada, desconexión y respuestas tardías.
-- [ ] Integrar controles existentes y textos españoles; guardar cambios pendientes
+- [x] Integrar controles existentes y textos españoles; guardar cambios pendientes
       de empresa antes de salir a Google. No rediseñar navegación.
-- [ ] Ejecutar pruebas desktop/móvil con API restringida.
+- [x] Ejecutar pruebas desktop/móvil con API restringida.
 
 ## Task 5: Entrega y operación
 
-- [ ] Documentar Google Cloud, scopes, callback, claves de bóveda, testing,
+- [x] Documentar Google Cloud, scopes, callback, claves de bóveda, testing,
       revocación, límites y prueba supervisada; actualizar `.env.example` sin valores.
 - [ ] Ejecutar pruebas apropiadas, build y revisión de seguridad independiente.
 - [ ] Preparar commit/PR y evidencia; publicación y secretos remotos quedan como

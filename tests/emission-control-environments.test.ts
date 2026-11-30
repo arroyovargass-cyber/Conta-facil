@@ -186,6 +186,37 @@ it("requires SMTP for delivery enabled in the frozen snapshot, independently of 
     true,
   );
 });
+it("accepts a connected per-company Gmail transport without SMTP and reports revoked authorization", async () => {
+  const f = fixture();
+  f.invoice.snapshot.receiver.email = "receiver@example.test";
+  f.invoice.snapshot.issuer.configuration.billing = {
+    email_delivery_enabled: true,
+  };
+  Object.assign(f.config, {
+    NODE_ENV: "test",
+    APP_ORIGIN: "http://localhost:3000",
+    GOOGLE_GMAIL_CLIENT_ID: "test-client",
+    GOOGLE_GMAIL_CLIENT_SECRET: "test-secret",
+    MAIL_KEYRING: JSON.stringify({ mail: "33".repeat(32) }),
+    MAIL_ACTIVE_KEY_ID: "mail",
+  });
+  f.metadata.mail = {
+    provider: "gmail",
+    status: "connected",
+    key_id: "mail",
+    revision: 1,
+  };
+  const ready = await emissionReadiness(f.db, f.invoice, f.config);
+  expect(ready.issues.filter((i) => /SMTP_|GMAIL_/.test(i.code))).toEqual([]);
+  f.metadata.mail.status = "reauthorization_required";
+  const revoked = await emissionReadiness(f.db, f.invoice, f.config);
+  expect(revoked.issues).toContainEqual(
+    expect.objectContaining({ code: "GMAIL_UNAVAILABLE" }),
+  );
+  expect(revoked.requirements).toContainEqual(
+    expect.objectContaining({ code: "email", status: "blocked" }),
+  );
+});
 it("keeps missing-SMTP legacy delivery blocked but honors a new explicit opt-out", async () => {
   const f = fixture();
   f.invoice.snapshot.receiver.email = "receiver@example.com";

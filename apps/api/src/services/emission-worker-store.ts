@@ -1,5 +1,6 @@
 import type pg from "pg";
 import type { Job } from "./emission-jobs";
+import type { CompanyMailSettings } from "./mail-delivery-settings";
 
 /** Internal leased-job reads; never impersonates an interactive user's JWT. */
 export class EmissionWorkerStore {
@@ -27,5 +28,29 @@ export class EmissionWorkerStore {
       [job.id, job.lease_token],
     );
     return result.rows[0] ?? null;
+  }
+  async mailSettings(job: Job): Promise<CompanyMailSettings | null> {
+    return (
+      (
+        await this.pool.query(
+          "select private.emission_job_mail($1,$2) settings",
+          [job.id, job.lease_token],
+        )
+      ).rows[0]?.settings ?? null
+    );
+  }
+  async mailRevoked(
+    job: Job,
+    connection: string,
+    revision: number,
+  ): Promise<boolean> {
+    return (
+      (
+        await this.pool.query(
+          "select private.emission_mail_revoked($1,$2,$3,$4) changed",
+          [job.id, job.lease_token, connection, revision],
+        )
+      ).rows[0]?.changed === true
+    );
   }
 }

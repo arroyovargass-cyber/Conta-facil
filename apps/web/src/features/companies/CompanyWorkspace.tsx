@@ -8,6 +8,7 @@ import {
   type CompanyInput,
 } from "../../../../../packages/domain/src/company";
 import { CredentialForm } from "../hacienda/CredentialForm";
+import { GmailConnection } from "./GmailConnection";
 import { useAlive } from "../billing/common";
 import "./company.css";
 import {
@@ -1111,6 +1112,14 @@ export function CompanyWorkspace({
           </div>
         )}
       </form>
+      {tab === 3 && canManage && detailReady && (
+        <GmailConnection
+          key={id}
+          tenantId={id}
+          enabled={value.active && !busy}
+          editing={editing}
+        />
+      )}
       {tab === 3 && canManage && (
         <div className="company-credentials">
           {!id ? (
