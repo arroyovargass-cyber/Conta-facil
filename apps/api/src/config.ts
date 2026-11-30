@@ -54,6 +54,10 @@ export function parseConfig(environment: NodeJS.ProcessEnv) {
       SMTP_USER: z.string().max(254).optional(),
       SMTP_PASSWORD: z.string().max(4096).optional(),
       SMTP_FROM: z.email().max(254).optional(),
+      GOOGLE_GMAIL_CLIENT_ID: z.string().max(512).optional(),
+      GOOGLE_GMAIL_CLIENT_SECRET: z.string().max(4096).optional(),
+      MAIL_KEYRING: z.string().optional(),
+      MAIL_ACTIVE_KEY_ID: z.string().optional(),
       DATABASE_CA_CERT: z.string().optional(),
       SUPABASE_URL: z.url().default("http://127.0.0.1:54321"),
       SUPABASE_ANON_KEY: z.string().min(10),
@@ -111,6 +115,15 @@ export function parseConfig(environment: NodeJS.ProcessEnv) {
     config.HACIENDA_ACTIVE_KEY_ID,
     config.SESSION_KEY,
   );
+  try {
+    parseKeyring(
+      config.MAIL_KEYRING,
+      config.MAIL_ACTIVE_KEY_ID,
+      config.SESSION_KEY,
+    );
+  } catch {
+    throw new Error("Configuración de bóveda de correo inválida.");
+  }
   return config;
 }
 export function loadConfig() {
