@@ -21,9 +21,71 @@ type Configuration = {
   environment: "test" | "production";
   transport?: Transport;
 };
+export type InvoiceMailInput = {
+  fiscalEnvironment?: HaciendaEnvironment;
+  documentType?: "FE" | "TE";
+  invoiceId: string;
+  recipient: string;
+  companyName: string;
+  xml: Buffer;
+  pdf: Buffer;
+  haciendaResponse: Buffer;
+};
+export type InvoiceMailResult = {
+  status: "provider_accepted" | "rejected" | "uncertain";
+  messageId: string;
+};
+export function invoiceMailMessage(
+  input: InvoiceMailInput,
+  from: string,
+): Mail.Options & { messageId: string } {
+  z.email().parse(from);
+  const environment = haciendaEnvironmentInput.parse(input.fiscalEnvironment);
+  const documentType = z.enum(["FE", "TE"]).parse(input.documentType ?? "FE"),
+    label =
+      documentType === "TE" ? "Tiquete electrónico" : "Factura electrónica",
+    filename = documentType === "TE" ? "tiquete" : "factura";
+  z.email().parse(input.recipient);
+  if (
+    !input.invoiceId ||
+    input.invoiceId.length > 256 ||
+    /[\r\n\x00-\x1f]/.test(input.companyName) ||
+    input.companyName.length > 200 ||
+    ![input.xml, input.pdf, input.haciendaResponse].every(
+      (x) => Buffer.isBuffer(x) && x.length > 0 && x.length <= 20 * 1024 * 1024,
+    )
+  )
+    throw Error("INVOICE_MAIL_INVALID_INPUT");
+  const messageId = `<invoice-${createHash("sha256").update(input.invoiceId).digest("hex")}@${from.split("@")[1]}>`;
+  return {
+    from,
+    to: input.recipient,
+    messageId,
+    subject: `${environment === "test" ? "[PRUEBAS] " : ""}${label} - ${input.companyName}`,
+    text: `${input.companyName}\nAmbiente de ${environment === "test" ? "pruebas" : "producción"}.\nSe adjuntan el XML de ${documentType === "TE" ? "su tiquete electrónico" : "su factura electrónica"}, la representación gráfica del comprobante y la respuesta de Hacienda.`,
+    disableFileAccess: true,
+    disableUrlAccess: true,
+    attachments: [
+      {
+        filename: `${filename}.xml`,
+        content: input.xml,
+        contentType: "application/xml",
+      },
+      {
+        filename: `${filename}.pdf`,
+        content: input.pdf,
+        contentType: "application/pdf",
+      },
+      {
+        filename: "respuesta-hacienda.xml",
+        content: input.haciendaResponse,
+        contentType: "application/xml",
+      },
+    ],
+  };
+}
 export class InvoiceMail {
   private readonly transport: Transport;
-  private readonly domain: string;
   constructor(private readonly config: Configuration) {
     z.email().parse(config.from);
     if (
@@ -49,7 +111,6 @@ export class InvoiceMail {
       throw Error("INVOICE_MAIL_TLS_REQUIRED");
     if (Boolean(config.user) !== Boolean(config.password))
       throw Error("INVOICE_MAIL_INCOMPLETE_AUTH");
-    this.domain = config.from.split("@")[1];
     this.transport =
       config.transport ??
       nodemailer.createTransport({
@@ -68,64 +129,11 @@ export class InvoiceMail {
         disableUrlAccess: true,
       });
   }
-  async send(input: {
-    fiscalEnvironment?: HaciendaEnvironment;
-    documentType?: "FE" | "TE";
-    invoiceId: string;
-    recipient: string;
-    companyName: string;
-    xml: Buffer;
-    pdf: Buffer;
-    haciendaResponse: Buffer;
-  }): Promise<{
-    status: "provider_accepted" | "rejected" | "uncertain";
-    messageId: string;
-  }> {
-    const environment = haciendaEnvironmentInput.parse(input.fiscalEnvironment);
-    const documentType = z.enum(["FE", "TE"]).parse(input.documentType ?? "FE"),
-      label =
-        documentType === "TE" ? "Tiquete electrónico" : "Factura electrónica",
-      filename = documentType === "TE" ? "tiquete" : "factura";
-    z.email().parse(input.recipient);
-    if (
-      !input.invoiceId ||
-      input.invoiceId.length > 256 ||
-      /[\r\n\x00-\x1f]/.test(input.companyName) ||
-      input.companyName.length > 200 ||
-      ![input.xml, input.pdf, input.haciendaResponse].every(
-        (x) =>
-          Buffer.isBuffer(x) && x.length > 0 && x.length <= 20 * 1024 * 1024,
-      )
-    )
-      throw Error("INVOICE_MAIL_INVALID_INPUT");
-    const messageId = `<invoice-${createHash("sha256").update(input.invoiceId).digest("hex")}@${this.domain}>`;
+  async send(input: InvoiceMailInput): Promise<InvoiceMailResult> {
+    const message = invoiceMailMessage(input, this.config.from),
+      messageId = message.messageId;
     try {
-      const info = await this.transport.sendMail({
-        from: this.config.from,
-        to: input.recipient,
-        messageId,
-        subject: `${environment === "test" ? "[PRUEBAS] " : ""}${label} - ${input.companyName}`,
-        text: `${input.companyName}\nAmbiente de ${environment === "test" ? "pruebas" : "producción"}.\nSe adjuntan el XML de ${documentType === "TE" ? "su tiquete electrónico" : "su factura electrónica"}, la representación gráfica del comprobante y la respuesta de Hacienda.`,
-        disableFileAccess: true,
-        disableUrlAccess: true,
-        attachments: [
-          {
-            filename: `${filename}.xml`,
-            content: input.xml,
-            contentType: "application/xml",
-          },
-          {
-            filename: `${filename}.pdf`,
-            content: input.pdf,
-            contentType: "application/pdf",
-          },
-          {
-            filename: "respuesta-hacienda.xml",
-            content: input.haciendaResponse,
-            contentType: "application/xml",
-          },
-        ],
-      });
+      const info = await this.transport.sendMail(message);
       return {
         status: info.accepted?.some(
           (a) =>

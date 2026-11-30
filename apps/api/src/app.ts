@@ -23,11 +23,16 @@ import { customerRoutes } from "./modules/customers";
 import { catalogRoutes } from "./modules/catalog";
 import { invoicingRoutes } from "./modules/invoicing";
 import { fiscalPreparationRoutes } from "./modules/fiscal-preparation";
+import { companyMailRoutes } from "./modules/company-mail";
+import type { GoogleGmailClient } from "./services/gmail-client";
 export async function createApp(
   config: AppConfig,
-  options: { haciendaIdp?: IdpClient } = {},
+  options: { haciendaIdp?: IdpClient; gmailClient?: GoogleGmailClient } = {},
 ) {
-  if (options.haciendaIdp && config.NODE_ENV !== "test")
+  if (
+    (options.haciendaIdp || options.gmailClient) &&
+    config.NODE_ENV !== "test"
+  )
     throw new Error("Las dependencias controladas solo se admiten en pruebas.");
   const app = Fastify({
     logger: false,
@@ -48,7 +53,11 @@ export async function createApp(
         "select private.recover_uncertain_emissions($1::text[])",
         [enabledEmissionEnvironments(config)],
       );
-      await emissionPipeline.runBatch(4);
+      // Continue ready child jobs (accepted response -> PDF -> email) without
+      // requiring another page refresh. Stop on an empty queue or bounded work.
+      for (let batch = 0; batch < 8 && !closing; batch++) {
+        if (!(await emissionPipeline.runBatch(4)).processed) break;
+      }
     })()
       .catch(() => {
         process.stderr.write(
@@ -128,6 +137,7 @@ export async function createApp(
   await auth.routes(app);
   companyRoutes(app, pool, auth);
   companyRegistrationRoutes(app, pool, auth);
+  companyMailRoutes(app, pool, auth, config, options.gmailClient);
   customerRoutes(app, pool, auth);
   catalogRoutes(app, pool, auth);
   invoicingRoutes(app, pool, auth, config);

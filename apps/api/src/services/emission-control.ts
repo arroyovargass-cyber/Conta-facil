@@ -21,6 +21,7 @@ import { haciendaEnvironmentInput } from "../../../../packages/domain/src/hacien
 import { enabledEmissionEnvironments } from "./emission-settings";
 import { invoiceEmailDeliveryEnabled } from "../../../../packages/domain/src/company";
 import { fiscalLookups } from "./fiscal-lookups";
+import { mailAvailable } from "./mail-delivery-settings";
 
 function validatorAvailable(): boolean {
   try {
@@ -140,7 +141,7 @@ function requirements(
       "invoice",
       /XML_PREFLIGHT|PREPARATION_INVALID/,
     ],
-    ["email", "Configuración de entrega por correo", "company", /SMTP_/],
+    ["email", "Configuración de entrega por correo", "company", /SMTP_|GMAIL_/],
   ];
   return definitions.map(([code, label, target, pattern]) => {
     const matching = issues.filter(
@@ -457,9 +458,14 @@ export async function emissionReadiness(
   if (
     invoiceEmailDeliveryEnabled(invoice.snapshot?.issuer?.configuration) &&
     invoice.snapshot?.receiver?.email &&
-    (!config.SMTP_HOST || !config.SMTP_PORT || !config.SMTP_FROM)
+    !mailAvailable(config, m?.mail)
   )
-    add("SMTP_UNAVAILABLE", "Configura el correo de entrega antes de emitir.");
+    add(
+      m?.mail?.provider === "gmail" ? "GMAIL_UNAVAILABLE" : "SMTP_UNAVAILABLE",
+      m?.mail?.provider === "gmail"
+        ? "Conecta o vuelve a autorizar Gmail en Mi empresa → Facturación electrónica antes de emitir."
+        : "Configura el correo de entrega o conecta Gmail en Mi empresa → Facturación electrónica antes de emitir.",
+    );
   if (/^[0-9]{9,12}$/.test(config.HACIENDA_SOFTWARE_PROVIDER_ID ?? "")) {
     try {
       const next = BigInt(String(m?.numbering?.last_value ?? "0")) + 1n;

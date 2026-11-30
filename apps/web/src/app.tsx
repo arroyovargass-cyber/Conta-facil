@@ -172,7 +172,10 @@ export function App() {
     [recovery, setRecovery] = useState(false);
   const scope = useRef(new CompanyScope()),
     initialized = useRef(false),
-    sessionGeneration = useRef(0);
+    sessionGeneration = useRef(0),
+    gmailPending = useRef(
+      new URLSearchParams(window.location.search).get("gmail_pending") === "1",
+    );
   const listContextKey = JSON.stringify([
     tenant,
     view,
@@ -236,6 +239,35 @@ export function App() {
       .finally(() => setLoading(false));
   }, []);
   const mfaNeeded = session?.mfaRequired && session?.aal !== "aal2";
+  useEffect(() => {
+    const url = new URL(window.location.href),
+      result = url.searchParams.get("gmail_result");
+    if (!result) return;
+    setNotice(
+      result === "cancelled"
+        ? "Se canceló la conexión con Gmail."
+        : "La conexión con Gmail expiró o no corresponde a este navegador. Vuelve a conectarla desde Mi empresa.",
+    );
+    url.searchParams.delete("gmail_result");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }, []);
+  useEffect(() => {
+    if (!gmailPending.current || !session || session.aal !== "aal2") return;
+    gmailPending.current = false;
+    const generation = sessionGeneration.current,
+      url = new URL(window.location.href);
+    url.searchParams.delete("gmail_pending");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    // Code and tokens stay in the HTTP-only bridge cookie/server, never in React.
+    void post("/mail/gmail/complete", {})
+      .then(() => {
+        if (generation === sessionGeneration.current)
+          setNotice("Gmail conectado para la empresa autorizada.");
+      })
+      .catch((e) => {
+        if (generation === sessionGeneration.current) setNotice(e.message);
+      });
+  }, [session?.user?.id, session?.aal]);
   useEffect(() => {
     if (!session || mfaNeeded) return;
     let active = true;
@@ -616,6 +648,11 @@ export function App() {
           <span className="eyebrow">TU ESPACIO DE TRABAJO</span>
           <h2>¿Con cuál empresa trabajamos?</h2>
           <p>Solo aparecen las empresas a las que tienes acceso.</p>
+          {notice && (
+            <div role="status" className="notice">
+              {notice}
+            </div>
+          )}
           {companies.map((c) => (
             <button
               className="company-option"

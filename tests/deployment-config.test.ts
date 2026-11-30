@@ -92,3 +92,34 @@ it("accepts an explicit official API response policy without enabling any fiscal
     parseConfig({ ...env, HACIENDA_RESPONSE_TRUST_POLICY: "trust_any_xml" }),
   ).toThrow();
 });
+it("requires independent mail key material across active and retained Hacienda vault keys", () => {
+  const tax = "b".repeat(64),
+    old = "c".repeat(64),
+    mail = "d".repeat(64);
+  const base = {
+    ...env,
+    HACIENDA_KEYRING: JSON.stringify({ tax, retained: old }),
+    HACIENDA_ACTIVE_KEY_ID: "tax",
+  };
+  for (const overlap of [tax, old]) {
+    let failure: unknown;
+    try {
+      parseConfig({
+        ...base,
+        MAIL_KEYRING: JSON.stringify({ mail, previous: overlap }),
+        MAIL_ACTIVE_KEY_ID: "mail",
+      });
+    } catch (e) {
+      failure = e;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    expect(String(failure)).not.toContain(overlap);
+  }
+  expect(
+    parseConfig({
+      ...base,
+      MAIL_KEYRING: JSON.stringify({ mail }),
+      MAIL_ACTIVE_KEY_ID: "mail",
+    }).MAIL_ACTIVE_KEY_ID,
+  ).toBe("mail");
+});

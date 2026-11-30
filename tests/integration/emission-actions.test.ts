@@ -156,47 +156,50 @@ it("only queries uncertain transmissions and limits manual recovery requests", a
       .statusCode,
   ).toBe(429);
 });
-it("resends complete accepted artifacts with a stable explicit dispatch and blocks uncertain email", async () => {
-  const i = await invoice({
-    transmission: "sent",
-    hacienda: "accepted",
-    email: "provider_accepted",
-  });
-  await job(i.id, "email", "completed");
-  for (const kind of ["signed_xml", "hacienda_response", "pdf"]) {
-    const bytes = Buffer.from("TEST " + kind);
-    await f.pool.query(
-      "insert into private.invoice_artifacts(tenant_id,invoice_id,kind,content,sha256) values($1,$2,$3,$4,$5)",
-      [
-        f.tenants[0],
-        i.id,
-        kind,
-        bytes,
-        createHash("sha256").update(bytes).digest("hex"),
-      ],
-    );
-  }
-  const payload = { operation_id: randomUUID(), action: "resend_email" };
-  const r = await request(i.id, payload);
-  expect(r.statusCode, r.body).toBe(200);
-  expect((await request(i.id, payload)).statusCode).toBe(200);
-  expect(
-    (
+it.each(["provider_accepted", "error"])(
+  "resends complete accepted artifacts after %s with a stable dispatch and blocks uncertainty",
+  async (email) => {
+    const i = await invoice({
+      transmission: "sent",
+      hacienda: "accepted",
+      email,
+    });
+    await job(i.id, "email", email === "error" ? "failed" : "completed");
+    for (const kind of ["signed_xml", "hacienda_response", "pdf"]) {
+      const bytes = Buffer.from("TEST " + kind);
       await f.pool.query(
-        "select email_dispatch_id from public.electronic_invoices where id=$1",
-        [i.id],
-      )
-    ).rows[0].email_dispatch_id,
-  ).toBe(payload.operation_id);
-  await f.pool.query(
-    "update public.electronic_invoices set email_status='uncertain' where id=$1",
-    [i.id],
-  );
-  expect(
-    (await request(i.id, { ...payload, operation_id: randomUUID() }))
-      .statusCode,
-  ).toBe(409);
-});
+        "insert into private.invoice_artifacts(tenant_id,invoice_id,kind,content,sha256) values($1,$2,$3,$4,$5)",
+        [
+          f.tenants[0],
+          i.id,
+          kind,
+          bytes,
+          createHash("sha256").update(bytes).digest("hex"),
+        ],
+      );
+    }
+    const payload = { operation_id: randomUUID(), action: "resend_email" };
+    const r = await request(i.id, payload);
+    expect(r.statusCode, r.body).toBe(200);
+    expect((await request(i.id, payload)).statusCode).toBe(200);
+    expect(
+      (
+        await f.pool.query(
+          "select email_dispatch_id from public.electronic_invoices where id=$1",
+          [i.id],
+        )
+      ).rows[0].email_dispatch_id,
+    ).toBe(payload.operation_id);
+    await f.pool.query(
+      "update public.electronic_invoices set email_status='uncertain' where id=$1",
+      [i.id],
+    );
+    expect(
+      (await request(i.id, { ...payload, operation_id: randomUUID() }))
+        .statusCode,
+    ).toBe(409);
+  },
+);
 it("preserves pending query attempts and enforces lifetime caps", async () => {
   const i = await invoice({ transmission: "sent" });
   await job(i.id, "query", "pending");

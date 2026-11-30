@@ -27,6 +27,13 @@ import { enabledEmissionEnvironments } from "./emission-settings";
 import type { HaciendaEnvironment } from "../../../../packages/domain/src/hacienda-environment";
 import { renderInvoicePdf } from "./invoice-pdf";
 import { InvoiceMail } from "./invoice-mail";
+import { GmailInvoiceMail } from "./gmail-invoice-mail";
+import { decryptMailSecret } from "../security/mail-vault";
+import {
+  gmailClient,
+  mailAvailable,
+  type CompanyMailSettings,
+} from "./mail-delivery-settings";
 import { invoiceEmailDeliveryEnabled } from "../../../../packages/domain/src/company";
 const hash = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const fail = () => {
@@ -517,17 +524,18 @@ export class EmissionPipeline {
             hacienda_status: "accepted",
           }),
         );
+      const delivery = await this.deps.store.mailSettings(j);
       if (
         invoiceEmailDeliveryEnabled(d.snapshot.issuer.configuration) &&
         d.snapshot.receiver.email &&
-        this.smtp()
+        delivery &&
+        mailAvailable(this.config, delivery)
       )
         await this.next(j, "email");
     } else if (j.kind === "email") {
       if (
         d.hacienda_status !== "accepted" ||
-        !invoiceEmailDeliveryEnabled(d.snapshot.issuer.configuration) ||
-        !this.smtp()
+        !invoiceEmailDeliveryEnabled(d.snapshot.issuer.configuration)
       )
         fail();
       if (
@@ -536,36 +544,113 @@ export class EmissionPipeline {
         )
       )
         throw Error("EMAIL_UNCERTAIN");
+      const settings: CompanyMailSettings | null =
+        await this.deps.store.mailSettings(j);
+      if (!settings || !mailAvailable(this.config, settings)) fail();
       const xml = await this.artifact(j, "signed_xml"),
         pdf = await this.artifact(j, "pdf"),
         response = await this.artifact(j, "hacienda_response");
       if (!xml || !pdf || !response) fail();
       await this.document(j);
-      await this.update(j, { email_status: "processing" });
       const c = this.settings;
-      const mail =
-        this.deps.mail ??
-        new InvoiceMail({
-          host: c.SMTP_HOST,
-          port: Number(c.SMTP_PORT),
-          secure: c.SMTP_SECURE === "true",
-          user: c.SMTP_USER,
-          password: c.SMTP_PASSWORD,
-          from: c.SMTP_FROM,
-          environment: c.NODE_ENV === "test" ? "test" : "production",
+      let token: Buffer | undefined;
+      let mail;
+      if (settings!.provider === "gmail") {
+        const ring = parseKeyring(
+            c.MAIL_KEYRING,
+            c.MAIL_ACTIVE_KEY_ID,
+            c.SESSION_KEY,
+          ),
+          client = this.deps.gmailClient ?? gmailClient(this.config);
+        if (
+          !ring ||
+          !client ||
+          !settings!.refresh_ciphertext ||
+          !settings!.connection_id ||
+          !settings!.key_id ||
+          !settings!.email
+        )
+          fail();
+        token = decryptMailSecret(
+          {
+            keyId: settings!.key_id!,
+            blob: Buffer.from(settings!.refresh_ciphertext!, "base64"),
+          },
+          {
+            tenantId: j.tenant_id,
+            id: settings!.connection_id!,
+            purpose: "gmail_refresh",
+          },
+          ring!,
+        );
+        try {
+          mail = new GmailInvoiceMail({
+            accountEmail: settings!.email!,
+            refreshToken: token.toString("utf8"),
+            client: client!,
+            beforeSend: async () => {
+              const live = await this.deps.store.mailSettings(j);
+              return !!(
+                live &&
+                live.provider === "gmail" &&
+                live.status === "connected" &&
+                live.connection_id === settings!.connection_id &&
+                live.revision === settings!.revision
+              );
+            },
+            onRevoked: async () => {
+              await this.deps.store.mailRevoked(
+                j,
+                settings!.connection_id!,
+                settings!.revision,
+              );
+            },
+          });
+        } finally {
+          token.fill(0);
+        }
+      } else
+        mail =
+          this.deps.mail ??
+          new InvoiceMail({
+            host: c.SMTP_HOST,
+            port: Number(c.SMTP_PORT),
+            secure: c.SMTP_SECURE === "true",
+            user: c.SMTP_USER,
+            password: c.SMTP_PASSWORD,
+            from: c.SMTP_FROM,
+            environment: c.NODE_ENV === "test" ? "test" : "production",
+          });
+      let result;
+      try {
+        await this.update(j, { email_status: "processing" });
+        if (settings!.provider === "smtp") {
+          const live = await this.deps.store.mailSettings(j);
+          if (
+            !live ||
+            live.provider !== "smtp" ||
+            live.connection_id !== settings!.connection_id ||
+            live.revision !== settings!.revision
+          ) {
+            await this.update(j, { email_status: "error" });
+            throw Error("EMAIL_REJECTED");
+          }
+        }
+        result = await mail.send({
+          fiscalEnvironment: d.environment,
+          documentType: d.snapshot.document_type ?? "FE",
+          invoiceId: d.email_dispatch_id
+            ? `${d.id}:${d.email_dispatch_id}`
+            : d.id,
+          recipient: d.snapshot.receiver.email,
+          companyName: d.snapshot.issuer.legal_name,
+          xml,
+          pdf,
+          haciendaResponse: response,
         });
-      const result = await mail.send({
-        fiscalEnvironment: d.environment,
-        documentType: d.snapshot.document_type ?? "FE",
-        invoiceId: d.email_dispatch_id
-          ? `${d.id}:${d.email_dispatch_id}`
-          : d.id,
-        recipient: d.snapshot.receiver.email,
-        companyName: d.snapshot.issuer.legal_name,
-        xml,
-        pdf,
-        haciendaResponse: response,
-      });
+      } finally {
+        token?.fill(0);
+      }
       await this.update(j, {
         email_status:
           result.status === "provider_accepted"
@@ -574,12 +659,11 @@ export class EmissionPipeline {
               ? "error"
               : "uncertain",
       });
-      if (result.status !== "provider_accepted") throw Error("EMAIL_UNCERTAIN");
+      if (result.status !== "provider_accepted")
+        throw Error(
+          result.status === "rejected" ? "EMAIL_REJECTED" : "EMAIL_UNCERTAIN",
+        );
     }
-  }
-  private smtp() {
-    const c = this.settings;
-    return !!(c.SMTP_HOST && c.SMTP_PORT && c.SMTP_FROM);
   }
   async runBatch(limit = 1): Promise<{ processed: number }> {
     if (!Number.isInteger(limit) || limit < 1 || limit > 4)
@@ -611,6 +695,10 @@ export class EmissionPipeline {
         await this.execute(j);
         await this.deps.jobs.finish(j, { status: "completed" });
       } catch (e) {
+        let emailUncertain =
+          j.kind === "email" &&
+          e instanceof Error &&
+          e.message === "EMAIL_UNCERTAIN";
         if (j.kind === "transmit") {
           try {
             const d = await this.document(j);
@@ -623,9 +711,21 @@ export class EmissionPipeline {
         if (j.kind === "email") {
           try {
             const d = await this.document(j);
-            if (d.email_status === "processing")
+            if (d.email_status === "processing") {
               await this.update(j, { email_status: "uncertain" });
+              emailUncertain = true;
+            } else if (
+              ["uncertain", "provider_accepted"].includes(d.email_status)
+            )
+              emailUncertain = true;
+            else if (
+              d.hacienda_status === "accepted" &&
+              invoiceEmailDeliveryEnabled(d.snapshot.issuer.configuration) &&
+              ["queued", "not_queued"].includes(d.email_status)
+            )
+              await this.update(j, { email_status: "error" });
           } catch {
+            emailUncertain = true;
             /* Reconciliation must retain the original effect marker. */
           }
         }
@@ -635,6 +735,7 @@ export class EmissionPipeline {
             "QUERY_RETRY",
             "MANUAL_RECONCILIATION_REQUIRED",
             "EMAIL_UNCERTAIN",
+            "EMAIL_REJECTED",
             "SUBMISSION_REJECTED",
           ].includes(e.message)
             ? e.message
@@ -643,7 +744,7 @@ export class EmissionPipeline {
           status:
             code === "QUERY_RETRY" && j.attempts < 8
               ? "pending"
-              : code === "EMAIL_UNCERTAIN" || j.kind === "email"
+              : code === "EMAIL_UNCERTAIN" || emailUncertain
                 ? "uncertain"
                 : "failed",
           errorCode: code,
