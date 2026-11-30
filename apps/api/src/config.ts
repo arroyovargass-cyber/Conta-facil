@@ -110,17 +110,25 @@ export function parseConfig(environment: NodeJS.ProcessEnv) {
   }
   if (config.STATIC_DIRECTORY)
     config.STATIC_DIRECTORY = resolve(config.STATIC_DIRECTORY);
-  parseKeyring(
+  const haciendaRing = parseKeyring(
     config.HACIENDA_KEYRING,
     config.HACIENDA_ACTIVE_KEY_ID,
     config.SESSION_KEY,
   );
   try {
-    parseKeyring(
+    const mailRing = parseKeyring(
       config.MAIL_KEYRING,
       config.MAIL_ACTIVE_KEY_ID,
       config.SESSION_KEY,
     );
+    if (
+      mailRing &&
+      haciendaRing &&
+      Object.values(mailRing.keys).some((mail) =>
+        Object.values(haciendaRing.keys).some((tax) => mail.equals(tax)),
+      )
+    )
+      throw new Error();
   } catch {
     throw new Error("Configuración de bóveda de correo inválida.");
   }

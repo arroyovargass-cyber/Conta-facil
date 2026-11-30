@@ -136,6 +136,53 @@ it("cannot overwrite a newer connection when an older refresh is revoked", async
     ).rows[0].status,
   ).toBe("connected");
 });
+it("attributes a manual retry's revoked authorization to the actual requester", async () => {
+  const other = await workspace({ companies: 0, systemAdmin: true });
+  const originalJob = job,
+    originalLease = lease;
+  try {
+    const draft = (
+      await f.pool.query(
+        "insert into public.invoice_drafts(tenant_id,department_id,currency,customer_snapshot,created_by,updated_by,operation_id,request_hash) select tenant_id,department_id,'CRC','{}',created_by,created_by,$2,'manual-gmail' from public.electronic_invoices where id=$1 returning id",
+        [invoice, randomUUID()],
+      )
+    ).rows[0].id;
+    const manualInvoice = (
+      await f.pool.query(
+        "insert into public.electronic_invoices(tenant_id,draft_id,draft_version,department_id,snapshot,options,created_by,operation_id,request_hash,hacienda_status) select tenant_id,$2,1,department_id,'{}','{}',created_by,$3,$4,'accepted' from public.electronic_invoices where id=$1 returning id",
+        [invoice, draft, randomUUID(), "b".repeat(64)],
+      )
+    ).rows[0].id;
+    const manualJob = (
+      await f.pool.query(
+        "insert into private.emission_jobs(tenant_id,invoice_id,kind,status,lease_token,lease_until,request_origin,requested_by) values($1,$2,'email','leased',gen_random_uuid(),now()+interval '2 minutes','manual',$3) returning id,lease_token",
+        [f.tenants[0], manualInvoice, other.userId],
+      )
+    ).rows[0];
+    job = manualJob.id;
+    lease = manualJob.lease_token;
+    const row = await settings();
+    expect(
+      (
+        await restricted(
+          "select private.emission_mail_revoked($1,$2,$3,$4) changed",
+          [job, lease, row.connection_id, row.revision],
+        )
+      ).rows[0].changed,
+    ).toBe(true);
+    const audit = (
+      await f.pool.query(
+        "select actor_id from public.audit_events where tenant_id=$1 and entity='company_mail' and action='GMAIL_REAUTHORIZATION_REQUIRED' order by created_at desc limit 1",
+        [f.tenants[0]],
+      )
+    ).rows[0];
+    expect(audit.actor_id).toBe(other.userId);
+  } finally {
+    job = originalJob;
+    lease = originalLease;
+    await other.pool.end();
+  }
+});
 it("denies an expired lease, disabled actor and unauthenticated SQL clients", async () => {
   await f.pool.query("update public.profiles set active=false where id=$1", [
     f.userId,

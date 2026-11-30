@@ -127,8 +127,8 @@ function Actions({ base, item, onUpdated }: Props) {
                 Correo destinatario: {snapshot?.receiver?.email || "Sin correo"}
               </p>
               <p>
-                Esta acción crea un nuevo correo. La aceptación por el proveedor
-                SMTP no garantiza la entrega al destinatario.
+                Esta acción crea un nuevo correo. La aceptación por el servicio
+                de correo no garantiza la entrega al destinatario.
               </p>
             </>
           )}

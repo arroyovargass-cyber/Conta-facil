@@ -624,6 +624,18 @@ export class EmissionPipeline {
       let result;
       try {
         await this.update(j, { email_status: "processing" });
+        if (settings!.provider === "smtp") {
+          const live = await this.deps.store.mailSettings(j);
+          if (
+            !live ||
+            live.provider !== "smtp" ||
+            live.connection_id !== settings!.connection_id ||
+            live.revision !== settings!.revision
+          ) {
+            await this.update(j, { email_status: "error" });
+            throw Error("EMAIL_REJECTED");
+          }
+        }
         result = await mail.send({
           fiscalEnvironment: d.environment,
           documentType: d.snapshot.document_type ?? "FE",

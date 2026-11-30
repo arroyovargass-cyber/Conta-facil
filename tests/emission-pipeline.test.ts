@@ -203,6 +203,43 @@ function gmailHarness() {
   };
 }
 describe("Gmail leased delivery", () => {
+  it.each(["gmail", "smtp"])(
+    "does not dispatch obsolete SMTP after switching connection to %s",
+    async (provider) => {
+      const h = harness("email");
+      h.doc.hacienda_status = "accepted";
+      h.doc.email_status = "queued";
+      h.doc.snapshot.receiver.email = "receiver@example.test";
+      h.deps.mail = {
+        send: vi.fn().mockResolvedValue({ status: "provider_accepted" }),
+      };
+      h.deps.artifact.mockImplementation(async () => {
+        h.deps.store.mailSettings.mockResolvedValue({
+          provider,
+          status: "connected",
+          revision: 1,
+          connection_id: "new-connection",
+        });
+        return Buffer.from("<artifact/>");
+      });
+      await new EmissionPipeline(
+        {} as any,
+        {
+          ...config,
+          SMTP_HOST: "localhost",
+          SMTP_PORT: 1025,
+          SMTP_FROM: "old@example.test",
+        },
+        h.deps,
+      ).runBatch();
+      expect(h.deps.mail.send).not.toHaveBeenCalled();
+      expect(h.doc.email_status).toBe("error");
+      expect(h.deps.jobs.finish).toHaveBeenLastCalledWith(h.job, {
+        status: "failed",
+        errorCode: "EMAIL_REJECTED",
+      });
+    },
+  );
   it("sends accepted invoice attachments through Gmail HTTPS without SMTP", async () => {
     const h = gmailHarness();
     await h.pipeline.runBatch();

@@ -53,7 +53,11 @@ export async function createApp(
         "select private.recover_uncertain_emissions($1::text[])",
         [enabledEmissionEnvironments(config)],
       );
-      await emissionPipeline.runBatch(4);
+      // Continue ready child jobs (accepted response -> PDF -> email) without
+      // requiring another page refresh. Stop on an empty queue or bounded work.
+      for (let batch = 0; batch < 8 && !closing; batch++) {
+        if (!(await emissionPipeline.runBatch(4)).processed) break;
+      }
     })()
       .catch(() => {
         process.stderr.write(

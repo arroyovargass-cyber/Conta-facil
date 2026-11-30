@@ -269,7 +269,7 @@ it("invalidates older OAuth starts, reconnects explicitly, and keeps tenants ind
   const disabled = await request("/smtp", "POST", { expected_revision: 3 });
   // No SMTP configured in this application's synthetic configuration.
   if (!runtime.SMTP_HOST) expect(disabled.statusCode).toBe(503);
-  const second = await start(f.tenants[1]);
+  const second = await start(f.tenants[1].toUpperCase());
   const saved = await complete(flowCookie(await bridge(second)));
   expect(saved.statusCode, saved.body).toBe(200);
   expect(saved.json()).toMatchObject({ tenant_id: f.tenants[1], revision: 1 });

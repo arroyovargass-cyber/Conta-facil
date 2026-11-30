@@ -8,7 +8,9 @@ import { seal, unseal } from "../security/crypto";
 import { CompanyMailStore, stateHash } from "../services/company-mail-store";
 import type { GoogleGmailClient } from "../services/gmail-client";
 
-const params = z.object({ tenantId: z.uuid() }).strict();
+const params = z
+  .object({ tenantId: z.uuid().transform((value) => value.toLowerCase()) })
+  .strict();
 const revision = z
   .object({ expected_revision: z.number().int().min(0).max(2147483645) })
   .strict();

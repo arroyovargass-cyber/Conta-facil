@@ -45,3 +45,32 @@ it("opens earlier keys during rotation and rejects tampering", () => {
     }),
   ).toThrow();
 });
+it.each(["oauth_state", "gmail_refresh"] as const)(
+  "canonicalizes UUID spelling for %s while preserving isolation",
+  (purpose) => {
+    const canonical = {
+      tenantId: "aabbccdd-aabb-4aab-8aab-aabbccddeeff",
+      id: "ffeeddcc-bbaa-4aab-8aab-ffeeddccbbaa",
+      purpose,
+    };
+    const envelope = encryptMailSecret(
+      Buffer.from("synthetic-token"),
+      {
+        ...canonical,
+        tenantId: canonical.tenantId.toUpperCase(),
+        id: canonical.id.toUpperCase(),
+      },
+      ring,
+    );
+    expect(decryptMailSecret(envelope, canonical, ring).toString()).toBe(
+      "synthetic-token",
+    );
+    expect(() =>
+      decryptMailSecret(
+        envelope,
+        { ...canonical, tenantId: "11111111-1111-4111-8111-111111111111" },
+        ring,
+      ),
+    ).toThrow();
+  },
+);

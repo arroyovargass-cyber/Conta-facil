@@ -14,9 +14,9 @@ function aad(context: MailVaultContext): Buffer {
   return Buffer.from(
     JSON.stringify([
       "conta-agil:mail:v1",
-      context.tenantId,
+      context.tenantId.toLowerCase(),
       context.purpose,
-      context.id,
+      context.id.toLowerCase(),
     ]),
   );
 }

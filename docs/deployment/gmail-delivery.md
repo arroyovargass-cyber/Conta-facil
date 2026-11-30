@@ -59,6 +59,13 @@ si se cambió después, revisar/actualizar la preparación antes de emitir.
   cualquier conciliación manual. El Message-ID opaco estable ayuda a correlacionar;
   no se trata como una garantía de deduplicación de Google.
 
+El servidor encadena los trabajos disponibles de respuesta aceptada, PDF y correo
+sin exigir otra consulta de pantalla entre ellos. Cada evento procesa como máximo
+ocho lotes de cuatro trabajos; se detiene si no hay trabajo listo. Las consultas
+aplazadas de Hacienda conservan el flujo existente: usar **Actualizar estado** o
+**Consultar en Hacienda** cuando esté pendiente. Esta mejora no incorpora un
+planificador permanente para una instancia Render dormida.
+
 ## Caducidad, aislamiento y operación
 
 Google documenta que una aplicación externa en **Testing**, cuando pide permisos

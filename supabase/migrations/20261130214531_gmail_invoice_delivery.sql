@@ -51,17 +51,19 @@ grant execute on function private.emission_job_mail(uuid,uuid) to conta_facil_ap
 
 create function private.emission_mail_revoked(job uuid,token uuid,connection uuid,rev integer) returns boolean
 language plpgsql security definer set search_path='' as $$
-declare d public.electronic_invoices;
+declare d public.electronic_invoices; actor uuid;
 begin
  select i.* into d from private.emission_job_document(job,token) i
  join private.emission_jobs j on j.id=job and j.kind='email' where i.hacienda_status='accepted';
  if not found then return false;end if;
+ select case when j.request_origin='manual' then j.requested_by else coalesce(d.issued_by,d.created_by) end
+ into actor from private.emission_jobs j where j.id=job;
  update private.company_mail_connections c set status='reauthorization_required',updated_at=now()
  where c.tenant_id=d.tenant_id and c.connection_id=connection and c.revision=rev
  and c.provider='gmail' and c.status='connected';
  if not found then return false;end if;
  insert into public.audit_events(tenant_id,actor_id,action,entity,entity_id,details)
- values(d.tenant_id,coalesce(d.issued_by,d.created_by),'GMAIL_REAUTHORIZATION_REQUIRED','company_mail',d.tenant_id::text,
+ values(d.tenant_id,actor,'GMAIL_REAUTHORIZATION_REQUIRED','company_mail',d.tenant_id::text,
  jsonb_build_object('revision',rev));
  return true;
 end $$;
