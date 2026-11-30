@@ -191,3 +191,72 @@ for (const owner of [true, false]) {
     },
   );
 }
+
+test("confirms counters with leading zeros through the restricted API without changing their numeric value", async ({
+  page,
+}) => {
+  const f = await workspace({ role: "admin", systemAdmin: true, companies: 2 });
+  try {
+    const branch = (
+      await f.pool.query(
+        "insert into public.branches(tenant_id,name,code) values($1,'Sucursal prueba','001') returning id",
+        [f.tenants[0]],
+      )
+    ).rows[0].id;
+    await f.pool.query(
+      "insert into public.terminals(tenant_id,branch_id,name,code) values($1,$2,'Terminal prueba','00001')",
+      [f.tenants[0], branch],
+    );
+    await login(page, f);
+    await nav(page, "Facturación");
+    await page.getByText("Numeración de pruebas", { exact: true }).click();
+    await page
+      .getByRole("combobox", { name: "Sucursal / terminal" })
+      .selectOption("001/00001");
+    const value = page.getByLabel("Último consecutivo confirmado");
+    const confirmation = page.getByRole("checkbox", {
+      name: "Confirmo que esta numeración corresponde al ambiente de pruebas y que el último consecutivo es correcto",
+      exact: true,
+    });
+    for (const [entered, saved] of [
+      ["0000000000", "0"],
+      ["0010000102", "10000102"],
+    ]) {
+      await value.fill(entered);
+      await confirmation.check();
+      const response = page.waitForResponse(
+        (r) =>
+          r.request().method() === "POST" &&
+          r.url().endsWith("/invoices/numbering"),
+      );
+      await page
+        .getByRole("button", {
+          name: "Confirmar numeración de pruebas",
+          exact: true,
+        })
+        .click();
+      const result = await response;
+      expect(result.status(), await result.text()).toBe(200);
+      const row = (
+        await f.pool.query(
+          "select last_value::text,confirmed_by,confirmed_at from private.emission_sequences where tenant_id=$1 and environment='test' and document_type='FE' and branch_code='001' and terminal_code='00001'",
+          [f.tenants[0]],
+        )
+      ).rows[0];
+      expect(row.last_value).toBe(saved);
+      expect(row.confirmed_by).toBe(f.userId);
+      expect(row.confirmed_at).not.toBeNull();
+      await expect(confirmation).not.toBeChecked();
+    }
+    expect(
+      (
+        await f.pool.query(
+          "select count(*)::int n from private.emission_jobs where tenant_id=$1",
+          [f.tenants[0]],
+        )
+      ).rows[0].n,
+    ).toBe(0);
+  } finally {
+    await f.pool.end();
+  }
+});
