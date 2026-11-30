@@ -85,5 +85,5 @@ y CSRF, sin tokens accesibles a JavaScript.
 - [x] Documentar Google Cloud, scopes, callback, claves de bóveda, testing,
       revocación, límites y prueba supervisada; actualizar `.env.example` sin valores.
 - [x] Ejecutar pruebas apropiadas, build y revisión de seguridad independiente.
-- [ ] Preparar commit/PR y evidencia; publicación y secretos remotos quedan como
+- [x] Preparar commit/PR y evidencia; publicación y secretos remotos quedan como
       paso final de autorización, sin enviar documentos fiscales reales.

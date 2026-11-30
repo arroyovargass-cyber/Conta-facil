@@ -1,6 +1,6 @@
 # Gmail por empresa — evidencia de entrega
 
-Fecha: 30 de noviembre de 2026. Rama `feat/gmail-invoice-delivery`, base
+Fecha: 30 de noviembre de 2026. Propuesta [PR #10](https://github.com/arroyovargass-cyber/Conta-facil/pull/10), código verificado `5318dd2dffe7489aacc8dce8bfc32cd66464945b`. Rama `feat/gmail-invoice-delivery`, base
 `fb5c544aeafd52bff993cd48d54880dfe2b2e327`. La numeración propuesta en PR #9
 permanece separada. Graphify cubría exactamente la base; los contratos nuevos se
 revisaron en el código y las pruebas del árbol de trabajo.
